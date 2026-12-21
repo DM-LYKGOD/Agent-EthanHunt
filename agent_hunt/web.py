@@ -27,7 +27,7 @@ RATE_WINDOW_SECONDS = 60
 RATE_MAX_OPS = 5
 
 CSS = """
-:root{--bg:#0a0a0b;--panel:#141416;--sidebar:#0b0b0c;--sidebar-text:#eaeaeb;--sidebar-muted:#8c8c92;--text:#eaeaeb;--muted:#8c8c92;--line:#262629;--soft:#1a1a1c;--accent:#ffffff;--accent-hover:#d9d9da;--success:#22c55e;--warn:#f59e0b;--danger:#ef4444;--ring:#333338}
+:root{--bg:#0a0a0b;--panel:#141416;--sidebar:#0b0b0c;--sidebar-text:#eaeaeb;--sidebar-muted:#8c8c92;--text:#eaeaeb;--muted:#8c8c92;--line:#262629;--soft:#1a1a1c;--accent:#ffffff;--accent-hover:#d9d9da;--success:#22c55e;--warn:#f59e0b;--danger:#ef4444;--ring:#333338;--viz1:#8b5cf6;--viz2:#0891b2;--viz3:#d97706;--viz4:#db2777}
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:14px/1.5 ui-sans-serif,system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;-webkit-font-smoothing:antialiased}
 a{color:inherit}.app{display:grid;grid-template-columns:248px minmax(0,1fr);min-height:100vh}
 .skip-link{position:absolute;left:-9999px;top:24px;z-index:100;background:#fff;color:#0a0a0b;padding:10px 16px;border-radius:8px;text-decoration:none;font-weight:600}
@@ -67,6 +67,39 @@ summary{min-height:24px;line-height:24px;display:inline-flex;align-items:center}
 pre:focus-visible{outline:2px solid #f4f4f5;outline-offset:2px}
 .toolbar code,.toolbar .small{min-width:0;overflow-wrap:anywhere}
 @media(max-width:860px){.app{grid-template-columns:1fr}.sidebar{position:static;height:auto;padding:18px}.nav{display:flex;flex-wrap:wrap;margin-top:18px}.sidebar-foot{display:none}.content{padding:24px 18px 44px}.topbar{padding:0 18px}.form-grid{grid-template-columns:1fr}.page-head{display:block}.page-head .button{margin-top:14px}}
+.chart-wrap{display:flex;align-items:center;justify-content:center;gap:8px;overflow:auto;padding:6px 0}
+.chart-canvas{background:#0f0f11;border:1px solid var(--line);border-radius:10px}
+.bar{transition:filter .15s}
+.bar:hover{filter:brightness(1.15)}
+.x-label{fill:#8c8c92;font-size:11px;text-anchor:middle}
+.y-label{fill:#8c8c92;font-size:11px;text-anchor:end}
+.axis-line{stroke:#262629}
+.grid-line{stroke:#1a1a1c;stroke-dasharray:4,4}
+.tooltip{position:absolute;pointer-events:none;background:#1a1a1c;border:1px solid #333338;border-radius:8px;padding:8px 10px;color:#eaeaeb;font-size:12px;box-shadow:0 4px 12px rgba(0,0,0,.35);white-space:nowrap;opacity:0;transition:opacity .2s}
+.tooltip.show{opacity:1}
+.chart-title{font-size:14px;color:#b7b7c2;margin-bottom:10px}
+.stat-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:14px;margin-bottom:22px}
+.stat-card{background:#0f0f11;border:1px solid var(--line);border-radius:12px;padding:18px}
+.stat-card .value{font-size:28px;font-weight:760;letter-spacing:-.05em;margin-top:8px}
+.stat-card .label{font-size:11px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--sidebar-muted)}
+.stat-card .sub{font-size:12px;color:var(--muted);margin-top:4px}
+/* Charts */
+.chart-wrap{display:flex;align-items:center;justify-content:center;gap:8px;overflow:auto;padding:6px 0}
+.chart-canvas{background:#0f0f11;border:1px solid var(--line);border-radius:10px}
+.bar{transition:filter .15s}
+.bar:hover{filter:brightness(1.15)}
+.x-label{fill:#8c8c92;font-size:11px;text-anchor:middle}
+.y-label{fill:#8c8c92;font-size:11px;text-anchor:end}
+.axis-line{stroke:#262629}
+.grid-line{stroke:#1a1a1c;stroke-dasharray:4,4}
+.tooltip{position:absolute;pointer-events:none;background:#1a1a1c;border:1px solid #333338;border-radius:8px;padding:8px 10px;color:#eaeaeb;font-size:12px;box-shadow:0 4px 12px rgba(0,0,0,.35);white-space:nowrap;opacity:0;transition:opacity .2s}
+.tooltip.show{opacity:1}
+.chart-title{font-size:14px;color:#b7b7c2;margin-bottom:10px}
+.stat-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:14px;margin-bottom:22px}
+.stat-card{background:#0f0f11;border:1px solid var(--line);border-radius:12px;padding:18px}
+.stat-card .value{font-size:28px;font-weight:760;letter-spacing:-.05em;margin-top:8px}
+.stat-card .label{font-size:11px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--sidebar-muted)}
+.stat-card .sub{font-size:12px;color:var(--muted);margin-top:4px}
 .refresh-indicator{font-size:11px;color:var(--sidebar-muted);margin-top:3px}
 """
 
@@ -268,6 +301,40 @@ def _workflow_diagram(state: WebState | None = None) -> str:
     return f"<div class='flow'>{''.join(blocks)}</div>"
 
 
+def _chart_colors(n: int) -> list[str]:
+    return ["#8b5cf6", "#0891b2", "#d97706", "#db2777", "#84cc16", "#ef4444"][n % 6]
+
+def _workflow_chart(spans: list[dict[str, Any]]) -> str:
+    nodes = [n for n in spans if n.get("name") != "refund_workflow"]
+    if not nodes:
+        return ""
+    max_dur = max(float(n.get("duration_ms", 0)) for n in nodes) or 1
+    max_cost = max(float(n.get("cost_usd", 0)) for n in nodes) or 1
+    max_tok = max(float(n.get("tokens_in", 0)) + float(n.get("tokens_out", 0)) for n in nodes) or 1
+    bars = []
+    width, height = 700, 300
+    for i, node in enumerate(nodes[:12]):
+        dur = float(node.get("duration_ms", 0))
+        cost = float(node.get("cost_usd", 0))
+        dur_h = round(dur / max_dur * 160)
+        cost_h = round(cost / max_cost * 80)
+        color = _chart_colors(i)
+        label = str(node.get("name", "span"))[:24]
+        bars.append(f"""
+        <g transform="translate({i * 58}, {260 - dur_h})">
+          <rect class="bar" x="2" y="{260 - dur_h}" width="44" height="{dur_h}" fill="{color}" data-tip="{html.escape(label)}: {dur:.0f}ms"/>
+          <rect y="{260 - dur_h - cost_h}" width="44" height="{cost_h}" fill="{color}" opacity="0.5" data-tip="{html.escape(label)}: cost ${cost:.4f}"/>
+        </g>
+        <text class="x-label" x="{i * 58 + 24}" y="282">{html.escape(label)}</text>
+        """)
+    return f"""
+    <svg class="chart-canvas" width="{width}" height="{height}" role="img" aria-label="LLM call latency and cost per operation">
+      <rect width="100%" height="100%" fill="#0f0f11"/>
+      {''.join(bars)}
+      <text class="chart-title" x="20" y="26">Per-span LLM call duration (dark) and cost (light)</text>
+    </svg>
+    """
+
 def _workflow_stats(state: WebState, trace_file: str) -> dict[str, Any]:
     findings = state.findings or []
     validations = [state.validation] if "gates" in state.validation else (state.validation.get("results", []) if state.validation else [])
@@ -340,7 +407,7 @@ def _trace_visualization(trace_file: str) -> str:
         f"<span class='pill'>{data.get('llm_call_count', 0)} LLM calls</span>"
         f"<span class='pill'>{trace.get('duration_ms', 0):.0f} ms total</span></div>"
     )
-    return f"<div class='trace-tree'>{''.join(markdown)}</div>{summary}"
+    return f"{_workflow_chart(nodes)}<div class='trace-tree'>{''.join(markdown)}</div>{summary}"
 
 
 def _workflows_view(state: WebState) -> str:
@@ -362,7 +429,7 @@ def _workflows_view(state: WebState) -> str:
             for item in state.history
         )
         body = f"<div class='table-wrap' tabindex='0' role='region' aria-label='Connected workflows'><table><tr><th scope='col'>Workflow</th><th scope='col'>Source</th><th scope='col'>Spans</th><th scope='col'>Last run</th><th scope='col'>Status</th></tr>{rows}</table></div>"
-    selected_trace = quote(str(state.history[0].get("trace_file", ""))) if state.history else ""
+    selected_trace = str(state.history[0].get("trace_file", "")) if state.history else ""
     return f"""<div class="page-head"><div><h1 class="page-title">Workflows</h1><p class="page-sub">All connected workflows. Select one to view its live execution map and statistics.</p></div><a class="button" href="/integrations">Connect workflow →</a></div>
 <div class="panel"><div class="panel-head"><h2>Connected workflows</h2><span class="pill">{len(state.history)} total</span></div>{body}</div>
 <div class="panel"><div class="panel-head"><h2>Data flow diagram</h2><span class="pill">Trace-derived</span></div>{_trace_visualization(selected_trace) if selected_trace else "<div class='empty'>Connect a workflow to generate its data-flow diagram.</div>"}</div>"""
