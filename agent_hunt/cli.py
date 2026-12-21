@@ -376,10 +376,16 @@ def _watch(args: argparse.Namespace) -> None:
         raise ValueError("--interval must be greater than 0")
     iterations = 0
     while True:
-        state = _monitor_state(args)
+        try:
+            state = _monitor_state(args)
+        except Exception as exc:
+            state = {"status": "error", "error": str(exc)}
         traces.write_json(args.out, state)
         if args.dashboard:
-            ui.dashboard(monitor_state=state, out=args.dashboard)
+            try:
+                ui.dashboard(monitor_state=state, out=args.dashboard)
+            except Exception:
+                pass
         iterations += 1
         if args.iterations and iterations >= args.iterations:
             return

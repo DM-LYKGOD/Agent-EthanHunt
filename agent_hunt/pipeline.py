@@ -191,7 +191,12 @@ def watch(
         raise ValueError("interval must be greater than 0")
     count = 0
     while True:
-        run_once(traces_path, out_dir, **kwargs)
+        try:
+            run_once(traces_path, out_dir, **kwargs)
+        except Exception as exc:
+            out = Path(out_dir)
+            out.mkdir(parents=True, exist_ok=True)
+            traces.write_json(out / "watch-error.json", {"status": "error", "error": str(exc)})
         count += 1
         if iterations and count >= iterations:
             return
