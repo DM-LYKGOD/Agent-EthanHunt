@@ -32,6 +32,7 @@ def ingest_langfuse(
     limit: int = 100,
     fields: list[str] | None = None,
     timeout: float = 30.0,
+    max_pages: int = 20,
 ) -> IngestResult:
     """Fetch Langfuse observations and write normalized JSONL."""
     params = {
@@ -51,6 +52,8 @@ def ingest_langfuse(
             "langfuse-project-id": project_id,
         },
         timeout=timeout,
+        max_pages=max_pages,
+        max_rows=limit,
     )
     spans = [_from_langfuse(row) for row in rows]
     spans = [span for span in spans if span is not None]
@@ -114,6 +117,7 @@ def ingest_langsmith(
     limit: int = 100,
     endpoint: str = "/api/v1/runs/query",
     timeout: float = 30.0,
+    max_pages: int = 20,
 ) -> IngestResult:
     """Fetch LangSmith runs via its REST query endpoint and write normalized JSONL."""
     payload: dict[str, Any] = {"limit": limit}
@@ -125,6 +129,8 @@ def ingest_langsmith(
         payload=payload,
         headers={"x-api-key": api_key},
         timeout=timeout,
+        max_pages=max_pages,
+        max_rows=limit,
     )
     spans = [_from_langsmith(row) for row in rows]
     spans = [span for span in spans if span is not None]
@@ -192,19 +198,26 @@ def _paginate(
     params: dict[str, Any],
     headers: dict[str, str],
     timeout: float,
+    max_pages: int = 20,
+    max_rows: int | None = None,
 ) -> list[dict[str, Any]]:
     rows: list[dict[str, Any]] = []
     cursor: str | None = None
-    while True:
+    seen_cursors: set[str] = set()
+    for _ in range(max_pages):
         query = dict(params)
         if cursor:
             query["cursor"] = cursor
         url = f"{base_url.rstrip('/')}{path}?{urlencode(query)}"
         payload = _get_json(url, headers, timeout)
         rows.extend(payload.get("data", []))
+        if max_rows and len(rows) >= max_rows:
+            return rows[:max_rows]
         cursor = (payload.get("meta") or {}).get("cursor")
-        if not cursor:
+        if not cursor or cursor in seen_cursors:
             return rows
+        seen_cursors.add(cursor)
+    return rows
 
 
 def _paginate_post(
@@ -214,19 +227,34 @@ def _paginate_post(
     payload: dict[str, Any],
     headers: dict[str, str],
     timeout: float,
+    max_pages: int = 20,
+    max_rows: int | None = None,
 ) -> list[dict[str, Any]]:
-    url = f"{base_url.rstrip('/')}{path}"
-    request = Request(
-        url,
-        data=json.dumps(payload).encode("utf-8"),
-        headers={**headers, "Content-Type": "application/json"},
-        method="POST",
-    )
-    with urlopen(request, timeout=timeout) as response:  # noqa: S310 - user-supplied base URL
-        body = json.loads(response.read())
-    if isinstance(body, list):
-        return body
-    return body.get("runs", body.get("data", []))
+    rows: list[dict[str, Any]] = []
+    cursor: str | None = None
+    seen_cursors: set[str] = set()
+    for _ in range(max_pages):
+        body_payload = dict(payload)
+        if cursor:
+            body_payload["cursor"] = cursor
+        url = f"{base_url.rstrip('/')}{path}"
+        request = Request(
+            url,
+            data=json.dumps(body_payload).encode("utf-8"),
+            headers={**headers, "Content-Type": "application/json"},
+            method="POST",
+        )
+        with urlopen(request, timeout=timeout) as response:  # noqa: S310 - user-supplied base URL
+            body = json.loads(response.read())
+        page_rows = body if isinstance(body, list) else (body.get("runs", body.get("data", [])) or [])
+        rows.extend(page_rows)
+        if max_rows and len(rows) >= max_rows:
+            return rows[:max_rows]
+        cursor = None if isinstance(body, list) else ((body.get("meta") or {}).get("cursor") or body.get("cursor"))
+        if not cursor or cursor in seen_cursors:
+            return rows
+        seen_cursors.add(cursor)
+    return rows
 
 
 def _get_json(url: str, headers: dict[str, str], timeout: float) -> dict[str, Any]:

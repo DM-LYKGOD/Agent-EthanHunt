@@ -516,7 +516,8 @@ graph.invoke(inputs, config={{"callbacks": [handler]}})</code></pre></div></div>
     <div class="field"><label>Source</label><select name="source"><option>langfuse</option><option>langsmith</option><option>langgraph</option></select></div>
     <div class="field"><label>Base URL</label><input name="base_url" placeholder="https://cloud.langfuse.com"></div>
     <div class="field"><label>Project ID / Project name</label><input name="project" placeholder="my-project"></div>
-    <div class="field"><label>Saved credential</label><select name="credential">{credential_options or '<option>Save a credential first</option>'}</select></div>
+    <div class="field"><label>Saved credential</label><select name="credential"><option value="">No saved credential</option>{credential_options}</select></div>
+    <div class="field"><label>Direct API key (optional)</label><input name="api_key" type="password" placeholder="sk-..."></div>
     <div class="field full"><label>LangGraph event JSONL/JSON path (optional)</label><input name="event_path" placeholder="events.jsonl"></div>
     {_csrf_field(state)}
     <div class="field full"><button type="submit">Import traces</button></div>
@@ -823,7 +824,7 @@ def make_handler(state: WebState) -> type[BaseHTTPRequestHandler]:
                 try:
                     source = form.get("source", ["langgraph"])[0]
                     credential = form.get("credential", [""])[0]
-                    secret = auth.get_secret(credential, root=state.root) if credential else ""
+                    secret = form.get("api_key", [""])[0] or (auth.get_secret(credential, root=state.root) if credential else "")
                     out = state.root / "out" / "traces.jsonl"
                     label = form.get("project", [""])[0] or form.get("event_path", [""])[0] or "workflow"
                     base_url = form.get("base_url", [""])[0]
