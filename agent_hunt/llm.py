@@ -74,11 +74,14 @@ class LLMConfig:
         key_env = self.api_key_env or provider["key_env"]
         if self.provider in {"claude", "anthropic"}:
             key_env = key_env or "ANTHROPIC_API_KEY"
+        api_key = os.environ.get(key_env or "", "")
+        if not api_key and key_env:
+            api_key = _stored_secret(key_env)
         return {
             "provider": self.provider,
             "model": self.model or os.environ.get("AGENT_HUNT_LLM_MODEL") or provider["model"],
             "base_url": self.base_url or os.environ.get("AGENT_HUNT_LLM_BASE_URL") or provider["base_url"],
-            "api_key": os.environ.get(key_env or "", ""),
+            "api_key": api_key,
             "key_env": key_env or "",
         }
 
@@ -142,6 +145,18 @@ def _openai_text(body: dict[str, Any]) -> str:
     if not choices:
         return ""
     return (choices[0].get("message") or {}).get("content") or ""
+
+
+def _stored_secret(key_env: str) -> str:
+    """Look up a saved credential from the local SQLite store when env is empty."""
+    try:
+        from . import storage
+
+        if not (Path.cwd() / storage.DB_FILE).exists():
+            return ""
+        return storage.get_credential(key_env)
+    except Exception:
+        return ""
 
 
 def _load_toml(path: Path) -> dict[str, Any]:

@@ -197,9 +197,27 @@ def learned_output_patterns(spans: list[Span], min_observations: int = 3) -> lis
 
 def _fingerprint(value: Any) -> str:
     try:
-        return json.dumps(value, sort_keys=True, separators=(",", ":"), default=str)
+        return json.dumps(
+            _normalize_numbers(value),
+            sort_keys=True,
+            separators=(",", ":"),
+            ensure_ascii=False,
+            default=str,
+        )
     except (TypeError, ValueError):
         return str(value)
+
+
+def _normalize_numbers(value: Any) -> Any:
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, float) and value.is_integer():
+        return int(value)
+    if isinstance(value, dict):
+        return {key: _normalize_numbers(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_normalize_numbers(item) for item in value]
+    return value
 
 
 def _is_large_model(model: str) -> bool:

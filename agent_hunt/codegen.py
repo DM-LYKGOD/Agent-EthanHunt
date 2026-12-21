@@ -58,8 +58,20 @@ import json
 
 LOOKUP = {lookup}
 
+def _normalize_numbers(value):
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, float) and value.is_integer():
+        return int(value)
+    if isinstance(value, dict):
+        return {key: _normalize_numbers(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_normalize_numbers(item) for item in value]
+    return value
+
 def transform(value):
-    return LOOKUP.get(json.dumps(value, sort_keys=True, separators=(",", ":"), default=str))
+    key = json.dumps(_normalize_numbers(value), sort_keys=True, separators=(",", ":"), ensure_ascii=False, default=str)
+    return LOOKUP.get(key)
 ''',
 }
 

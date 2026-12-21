@@ -7,7 +7,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from agent_hunt import adoption, auth, cli, codegen, decision, integrations, learning, llm, monitor, report, storage, traces, ui, validation, web
+from agent_hunt import adoption, auth, cli, codegen, decision, integrations, learning, llm, monitor, replay, report, storage, traces, ui, validation, web
 from agent_hunt.detectors import detect_all
 from agent_hunt.graph import profile
 from agent_hunt.instrument import AgentHuntCallbackHandler, TraceRecorder, trace_llm
@@ -244,6 +244,73 @@ class AgentHuntTest(unittest.TestCase):
                     "confidence": 0.9, "evidence": ["t1:s1"],
                 })
             self.assertEqual(len(storage.load_findings(root)), 2)
+
+    def test_parse_time_tolerates_invalid_dates(self):
+        self.assertEqual(traces.parse_time("not-a-date"), 0.0)
+        self.assertGreater(traces.parse_time("2026-01-01T00:00:00Z"), 0)
+
+    def test_replay_invalid_language_raises(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            with self.assertRaises(ValueError):
+                replay.replay(tmp, [], language="ruby")
+
+    def test_replay_timeout_returns_error_cases(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            pkg = Path(tmp) / "pkg"
+            pkg.mkdir()
+            (pkg / "replacement.py").write_text(
+                "def transform(value):\n    while True:\n        pass\n",
+                encoding="utf-8",
+            )
+            out = replay.replay(pkg, [{"input": {}, "expected": 1}], timeout=0.5, language="python")
+            self.assertEqual(len(out), 1)
+            self.assertIn("TimeoutExpired", out[0]["error"])
+
+    def test_learned_mapping_unicode_and_float_roundtrip(self):
+        lines = [
+            {"span_id": f"s{i}", "trace_id": "t1", "name": "lookup", "operation_type": "llm",
+             "start": i, "end": i + 1, "input": {"amount": 1.0, "name": "café"}, "output": "ok"}
+            for i in range(3)
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            path = root / "t.jsonl"
+            path.write_text("\n".join(json.dumps(x, ensure_ascii=False) for x in lines), encoding="utf-8")
+            spans = traces.load_spans(path)
+            finding = next(f for f in detect_all(spans) if f.detector == "learned_exact_mapping")
+            for language in ("python", "node"):
+                if language == "node" and not shutil.which("node"):
+                    continue
+                pkg_dir = root / language
+                package = codegen.generate(finding, pkg_dir, language=language)
+                result = validation.validate(spans, package, str(pkg_dir))
+                self.assertEqual(result["functional_equivalence"], 1.0)
+
+    def test_storage_monitor_nested_metrics(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            storage.init_db(root)
+            state = {
+                "finding_id": "s1", "state": "healthy", "health": 1.0,
+                "metrics": {"observed_cases": 3, "llm_calls_avoided": 3, "cost_savings_usd": 0.015, "tokens_saved": 255},
+            }
+            storage.store_monitor(root, state)
+            row = storage.load_monitors(root)[0]
+            self.assertEqual(row["observed_cases"], 3)
+            self.assertEqual(row["llm_calls_avoided"], 3)
+            self.assertEqual(row["tokens_saved"], 255)
+
+    def test_workflow_visualization_blocks_outside_root(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            outside = root.parent / "outside-secret.jsonl"
+            outside.write_text('{"span_id":"s1","trace_id":"t1","name":"SECRET","operation_type":"llm","start":0,"end":1}', encoding="utf-8")
+            try:
+                html = web._trace_visualization("../outside-secret.jsonl", root)
+                self.assertIn("outside the workspace", html)
+                self.assertNotIn("SECRET", html)
+            finally:
+                outside.unlink(missing_ok=True)
 
 
 if __name__ == "__main__":

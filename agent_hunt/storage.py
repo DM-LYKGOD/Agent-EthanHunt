@@ -28,6 +28,20 @@ def _db_path(root: str | Path | None = None) -> Path:
     return (Path(root) if root else Path.cwd()) / DB_FILE
 
 
+def _safe_float(value: Any, default: float = 0.0) -> float:
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return default
+
+
+def _safe_int(value: Any, default: int = 0) -> int:
+    try:
+        return int(float(value))
+    except (TypeError, ValueError):
+        return default
+
+
 def connect(root: str | Path | None = None) -> sqlite3.Connection:
     path = _db_path(root)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -141,9 +155,45 @@ def init_db(root: str | Path | None = None) -> None:
             );
             """
         )
+        _migrate_findings(conn)
         conn.commit()
     finally:
         conn.close()
+
+
+def _migrate_findings(conn: sqlite3.Connection) -> None:
+    """Upgrade legacy findings table (span_id single PK) to composite PK."""
+    info = conn.execute("PRAGMA table_info(findings)").fetchall()
+    pk = [row[1] for row in info if row[5]]
+    if pk != ["span_id"]:
+        return
+    conn.executescript(
+        """
+        ALTER TABLE findings RENAME TO findings_legacy;
+        DROP INDEX IF EXISTS idx_findings_trace_id;
+        DROP INDEX IF EXISTS idx_findings_detector;
+        CREATE TABLE findings (
+            span_id TEXT NOT NULL,
+            trace_id TEXT NOT NULL,
+            detector TEXT NOT NULL,
+            name TEXT NOT NULL,
+            class_info TEXT,
+            confidence REAL,
+            evidence TEXT,
+            learned_mapping TEXT,
+            learned_outputs TEXT,
+            created_at TEXT NOT NULL DEFAULT (datetime('now')),
+            PRIMARY KEY (span_id, detector)
+        );
+        INSERT OR IGNORE INTO findings
+        (span_id, trace_id, detector, name, class_info, confidence, evidence, learned_mapping, learned_outputs, created_at)
+        SELECT span_id, trace_id, detector, name, class_info, confidence, evidence, learned_mapping, learned_outputs, created_at
+        FROM findings_legacy;
+        DROP TABLE findings_legacy;
+        CREATE INDEX IF NOT EXISTS idx_findings_trace_id ON findings(trace_id);
+        CREATE INDEX IF NOT EXISTS idx_findings_detector ON findings(detector);
+        """
+    )
 
 
 def store_spans(root: str | Path | None, spans: list[dict[str, Any]]) -> None:
@@ -164,8 +214,8 @@ def store_spans(root: str | Path | None, spans: list[dict[str, Any]]) -> None:
                     s.get("trace_id"),
                     s.get("name"),
                     s.get("operation_type"),
-                    float(s.get("start", 0)),
-                    float(s.get("end", 0)),
+                    _safe_float(s.get("start", 0)),
+                    _safe_float(s.get("end", 0)),
                     s.get("parent_id"),
                     s.get("model"),
                     json.dumps(s.get("input"), default=str)
@@ -174,9 +224,9 @@ def store_spans(root: str | Path | None, spans: list[dict[str, Any]]) -> None:
                     json.dumps(s.get("output"), default=str)
                     if s.get("output") is not None
                     else None,
-                    int(s.get("tokens_in", 0) or 0),
-                    int(s.get("tokens_out", 0) or 0),
-                    float(s.get("cost_usd", 0) or 0),
+                    _safe_int(s.get("tokens_in", 0)),
+                    _safe_int(s.get("tokens_out", 0)),
+                    _safe_float(s.get("cost_usd", 0)),
                     s.get("status", "ok"),
                     json.dumps(s.get("metadata"), default=str)
                     if s.get("metadata")
@@ -431,7 +481,7 @@ def store_workflow(
                 source,
                 label,
                 str(trace_file),
-                int(spans),
+                _safe_int(spans),
                 datetime.now(timezone.utc).isoformat(),
                 status,
             ),

@@ -37,6 +37,16 @@ RUNNER_JS = '''
 "use strict";
 const fs = require("fs");
 const path = require("path");
+const net = require("net");
+const dns = require("dns");
+const child_process = require("child_process");
+const denied = () => { throw new Error("network/process access disabled during replay"); };
+net.Socket.prototype.connect = denied;
+dns.lookup = denied;
+if (dns.promises) dns.promises.lookup = denied;
+child_process.spawn = denied;
+child_process.exec = denied;
+child_process.execFile = denied;
 const replacement = require(path.join(path.resolve(process.argv[2]), "replacement.js"));
 const cases = JSON.parse(fs.readFileSync(process.argv[3], "utf8"));
 const results = [];
@@ -53,6 +63,18 @@ for (const c of cases) {
 }
 process.stdout.write(JSON.stringify(results));
 '''
+
+
+def _failures(cases: list[dict[str, Any]], message: str, latency_ms: float = 0.0) -> list[dict[str, Any]]:
+    return [
+        {
+            "input": case.get("input"),
+            "expected": case.get("expected"),
+            "error": message,
+            "latency_ms": latency_ms,
+        }
+        for case in cases
+    ]
 
 
 def replay(
@@ -76,25 +98,17 @@ def replay(
         if language == "node":
             node = shutil.which("node")
             if not node:
-                raise RuntimeError("node executable not found; install Node.js to validate JavaScript replacements")
+                return _failures(cases, "node executable not found; install Node.js to validate JavaScript replacements")
             runner = Path(tmp) / "runner.js"
             runner.write_text(RUNNER_JS, encoding="utf-8")
-            completed = subprocess.run(
-                [node, str(runner), str(Path(replacement_dir).resolve()), str(cases_path)],
-                capture_output=True,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-                timeout=timeout,
-                env=env,
-                cwd=tmp,
-                check=False,
-            )
+            cmd = [node, str(runner), str(Path(replacement_dir).resolve()), str(cases_path)]
         else:
             runner = Path(tmp) / "runner.py"
             runner.write_text(RUNNER, encoding="utf-8")
+            cmd = [sys.executable, "-I", str(runner), str(Path(replacement_dir).resolve()), str(cases_path)]
+        try:
             completed = subprocess.run(
-                [sys.executable, "-I", str(runner), str(Path(replacement_dir).resolve()), str(cases_path)],
+                cmd,
                 capture_output=True,
                 text=True,
                 encoding="utf-8",
@@ -104,9 +118,14 @@ def replay(
                 cwd=tmp,
                 check=False,
             )
+        except subprocess.TimeoutExpired:
+            return _failures(cases, f"TimeoutExpired: replay exceeded {timeout}s", timeout * 1000.0)
     if completed.returncode != 0:
-        raise RuntimeError(completed.stderr.strip() or f"replay exited {completed.returncode}")
-    return json.loads(completed.stdout)
+        return _failures(cases, completed.stderr.strip() or f"replay exited {completed.returncode}")
+    try:
+        return json.loads(completed.stdout)
+    except json.JSONDecodeError as exc:
+        return _failures(cases, f"replay produced invalid output: {exc}")
 
 
 def cases_for_finding(spans: list[Span], finding: dict[str, Any]) -> list[dict[str, Any]]:

@@ -61,7 +61,10 @@ def parse_time(value: Any) -> float:
     if number == number:
         return number / 1000.0 if number > 1_000_000_000_000 else number
     text = str(value)
-    parsed = datetime.fromisoformat(text.replace("Z", "+00:00"))
+    try:
+        parsed = datetime.fromisoformat(text.replace("Z", "+00:00"))
+    except ValueError:
+        return 0.0
     if parsed.tzinfo is None:
         parsed = parsed.replace(tzinfo=timezone.utc)
     return parsed.timestamp()

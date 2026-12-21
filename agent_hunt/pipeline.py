@@ -35,12 +35,21 @@ def run_once(
 
     decisions: dict[tuple[str, str, str], dict[str, Any]] = {}
     if use_llm_decision and llm_config_path:
-        config = llm.LLMConfig.load(llm_config_path)
+        try:
+            config = llm.LLMConfig.load(llm_config_path)
+        except Exception as exc:
+            config = None
+            config_error = str(exc)
+        else:
+            config_error = None
         for finding in findings:
-            try:
-                result = decision.decide_code_readiness(finding, spans, config)
-            except Exception as exc:
-                result = {"decision": "needs_more_data", "rationale": str(exc)}
+            if config is None:
+                result = {"decision": "needs_more_data", "rationale": f"LLM config unavailable: {config_error}"}
+            else:
+                try:
+                    result = decision.decide_code_readiness(finding, spans, config)
+                except Exception as exc:
+                    result = {"decision": "needs_more_data", "rationale": str(exc)}
             decisions[(finding.detector, finding.trace_id, finding.span_id)] = result
         traces.write_json(out / "decisions.json", [
             {"finding": to_dict(f), "decision": decisions[(f.detector, f.trace_id, f.span_id)]}
@@ -73,22 +82,64 @@ def run_once(
             continue
         seen.add(key)
         target = replacements / f"{finding.detector}-{template}" / finding.span_id
-        package = codegen.generate(finding, target, language=language, adoption_mode=adoption_mode)
-        result = validation.validate(spans, package, str(target))
-        traces.write_json(target / "validation.json", result)
-        validations.append(result)
+        try:
+            package = codegen.generate(finding, target, language=language, adoption_mode=adoption_mode)
+            result = validation.validate(spans, package, str(target))
+            traces.write_json(target / "validation.json", result)
+            validations.append(result)
+        except Exception as exc:
+            result = {
+                "finding_id": finding.span_id,
+                "detector": finding.detector,
+                "language": language,
+                "adoption_mode": adoption_mode,
+                "adoption_status": "blocked",
+                "observed_cases": 0,
+                "functional_equivalence": 0.0,
+                "exceptions": 1,
+                "regression_count": 0,
+                "original_latency_ms": 0.0,
+                "replacement_latency_ms": 0.0,
+                "latency_reduction_pct": 0.0,
+                "original_cost_usd": 0.0,
+                "release_allowed": False,
+                "release_note": f"generation/validation failed: {exc}",
+            }
+            traces.write_json(target / "validation.json", result)
+            validations.append(result)
         cases = monitor.cases_from_spans(spans, finding.evidence)
-        state = monitor.monitor(
-            target,
-            cases,
-            threshold=threshold,
-            llm_config=llm.LLMConfig.load(llm_config_path) if llm_config_path else None,
-            use_llm_fallback=use_llm_fallback,
-            use_llm_repair=use_llm_repair,
-            learning_root=out,
-        )
-        traces.write_json(target / "monitor.json", state)
-        monitors.append(state)
+        try:
+            state = monitor.monitor(
+                target,
+                cases,
+                threshold=threshold,
+                llm_config=llm.LLMConfig.load(llm_config_path) if llm_config_path else None,
+                use_llm_fallback=use_llm_fallback,
+                use_llm_repair=use_llm_repair,
+                learning_root=out,
+            )
+            traces.write_json(target / "monitor.json", state)
+            monitors.append(state)
+        except Exception as exc:
+            state = {
+                "finding_id": finding.span_id,
+                "state": "degraded",
+                "health": 0.0,
+                "threshold": threshold,
+                "language": language,
+                "observed_cases": 0,
+                "llm_calls_avoided": 0,
+                "original_latency_ms_total": 0.0,
+                "replacement_latency_ms_total": 0.0,
+                "latency_reduction_pct": 0.0,
+                "original_cost_usd_total": 0.0,
+                "cost_savings_usd": 0.0,
+                "cost_reduction_pct": 0.0,
+                "tokens_saved": 0,
+                "monitor_error": str(exc),
+            }
+            traces.write_json(target / "monitor.json", state)
+            monitors.append(state)
         relative = target.relative_to(replacements).as_posix()
         generated.append({
             "detector": finding.detector,
@@ -136,6 +187,8 @@ def watch(
     **kwargs: Any,
 ) -> None:
     """Run the automated pipeline repeatedly."""
+    if interval <= 0:
+        raise ValueError("interval must be greater than 0")
     count = 0
     while True:
         run_once(traces_path, out_dir, **kwargs)

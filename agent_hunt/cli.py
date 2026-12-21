@@ -257,10 +257,20 @@ def _validate(traces_path: str, replacement_dir: str, out: str) -> None:
         package_paths = [root / item["path"] / "package.json" for item in index.get("generated", [])]
     else:
         package_paths = sorted(root.rglob("package.json"))
-    results = [
-        validation.validate(spans, _read_json(path), str(path.parent))
-        for path in package_paths
-    ]
+    results = []
+    for path in package_paths:
+        try:
+            results.append(validation.validate(spans, _read_json(path), str(path.parent)))
+        except Exception as exc:
+            results.append({
+                "finding_id": None,
+                "detector": None,
+                "adoption_status": "blocked",
+                "release_allowed": False,
+                "functional_equivalence": 0.0,
+                "exceptions": 1,
+                "error": str(exc),
+            })
     output = results[0] if len(results) == 1 else {"results": results}
     traces.write_json(out, output)
 
@@ -330,25 +340,40 @@ def _monitor_state(args: argparse.Namespace) -> Any:
     root = Path(args.replacement)
     packages = sorted(root.rglob("package.json")) if root.is_dir() else [root]
     results = []
-    config = llm.LLMConfig.load(args.llm_config) if args.llm_config else None
+    try:
+        config = llm.LLMConfig.load(args.llm_config) if args.llm_config else None
+    except Exception:
+        config = None
     for package_path in packages:
-        package = _read_json(package_path)
-        cases = monitor.cases_from_spans(spans, package.get("evidence", package.get("finding", {}).get("evidence", [])))
-        state = monitor.monitor(
-            package_path.parent,
-            cases,
-            threshold=args.threshold,
-            llm_config=config,
-            use_llm_fallback=args.llm_fallback,
-            use_llm_repair=args.llm_repair,
-            learning_root=Path(args.out).resolve().parent,
-        )
+        try:
+            package = _read_json(package_path)
+            cases = monitor.cases_from_spans(spans, package.get("evidence", package.get("finding", {}).get("evidence", [])))
+            state = monitor.monitor(
+                package_path.parent,
+                cases,
+                threshold=args.threshold,
+                llm_config=config,
+                use_llm_fallback=args.llm_fallback,
+                use_llm_repair=args.llm_repair,
+                learning_root=Path(args.out).resolve().parent,
+            )
+        except Exception as exc:
+            state = {
+                "state": "degraded",
+                "health": 0.0,
+                "threshold": args.threshold,
+                "metrics": {"observed_cases": 0, "llm_calls_avoided": 0},
+                "events": [],
+                "monitor_error": str(exc),
+            }
         results.append({"package": str(package_path.parent), **state})
     return results[0] if len(results) == 1 else {"results": results}
 
 
 def _watch(args: argparse.Namespace) -> None:
     import time
+    if args.interval <= 0:
+        raise ValueError("--interval must be greater than 0")
     iterations = 0
     while True:
         state = _monitor_state(args)
