@@ -8,23 +8,18 @@ LLM output and update the deterministic code so it improves over time.
 from __future__ import annotations
 
 import json
-import re
+import sqlite3
 from pathlib import Path
 from typing import Any
-
-from . import storage
-from .traces import Span
 
 EXAMPLES_DB = ".agent-hunt/learning.db"
 
 
-def _connect(root: str | Path | None = None) -> sqlite3.Connection:  # type: ignore[name-defined]
-    import sqlite3
-
+def _connect(root: str | Path | None = None) -> sqlite3.Connection:
     path = (Path(root) if root else Path.cwd()) / EXAMPLES_DB
     path.parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(str(path))
-    conn.execute(
+    conn.executescript(
         """
         CREATE TABLE IF NOT EXISTS examples (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -61,7 +56,7 @@ def store_case(
             """
             INSERT INTO examples
             (span_id, trace_id, operation_type, input, output, deterministic_output, matched)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 span_id,
@@ -101,13 +96,14 @@ def learn_rule(
 
     # String contains pattern -> extract substring
     if isinstance(input_value, str) and text_out in input_value:
-        return f"return str({json.dumps(input_value)})[{json.dumps(text_out)}!r]"
+        literal = json.dumps(text_out)
+        return f"return str(value)[str(value).find({literal}):str(value).find({literal}) + len({literal})]"
 
     # Dict key lookup -> return value for key
     if isinstance(input_value, dict):
         for k, v in input_value.items():
             if str(v) == text_out:
-                return f"return {json.dumps(input_value)}[{json.dumps(k)}]"
+                return f"return value[{json.dumps(k)}]"
 
     return None
 

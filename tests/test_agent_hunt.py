@@ -7,7 +7,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from agent_hunt import adoption, auth, cli, codegen, decision, integrations, llm, monitor, report, traces, ui, validation, web
+from agent_hunt import adoption, auth, cli, codegen, decision, integrations, learning, llm, monitor, report, storage, traces, ui, validation, web
 from agent_hunt.detectors import detect_all
 from agent_hunt.graph import profile
 from agent_hunt.instrument import AgentHuntCallbackHandler, TraceRecorder, trace_llm
@@ -200,6 +200,50 @@ class AgentHuntTest(unittest.TestCase):
         self.assertEqual(result["decision"], "code_ready")
         self.assertEqual(result["evidence_count"], 3)
         self.assertTrue(ask.called)
+
+    def test_storage_roundtrip_and_credentials(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            storage.init_db(root)
+            storage.store_spans(root, [{
+                "span_id": "s1", "trace_id": "t1", "name": "extract_customer_id",
+                "operation_type": "llm", "start": 0, "end": 1,
+                "input": {"text": "customer C-1"}, "output": "C-1",
+            }])
+            self.assertEqual(len(storage.load_spans(root)), 1)
+            auth.set_secret("ANTHROPIC_API_KEY", "sk-test", root=root)
+            self.assertEqual(auth.get_secret("ANTHROPIC_API_KEY", root=root), "sk-test")
+            self.assertEqual(auth.list_secret_names(root), ["ANTHROPIC_API_KEY"])
+            self.assertTrue((root / ".agent-hunt" / "agent_hunt.db").exists())
+
+    def test_learning_store_case_and_rule(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            learning.store_case(root, "s1", "t1", "llm", {"text": "C-1"}, "C-1", "C-1", True)
+            self.assertTrue((root / ".agent-hunt" / "learning.db").exists())
+            rule = learning.learn_rule({"text": "C-1"}, "C-1")
+            self.assertIsNotNone(rule)
+
+    def test_adoption_requires_matching_validation(self):
+        package = {
+            "finding": {"span_id": "s1", "detector": "d1"},
+            "approval": {"approved": True},
+            "adoption_mode": "user-approval",
+        }
+        wrong = {"gates": {"human_approval": True}, "release_allowed": True, "finding_id": "s2", "detector": "d1"}
+        self.assertFalse(adoption.is_active(package, wrong))
+
+    def test_storage_multi_detector_findings(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            storage.init_db(root)
+            for detector in ("learned_exact_mapping", "deterministic_via_llm"):
+                storage.store_finding(root, {
+                    "span_id": "s1", "trace_id": "t1", "detector": detector,
+                    "name": "extract_customer_id", "class_info": {"class": "A"},
+                    "confidence": 0.9, "evidence": ["t1:s1"],
+                })
+            self.assertEqual(len(storage.load_findings(root)), 2)
 
 
 if __name__ == "__main__":

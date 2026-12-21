@@ -361,8 +361,13 @@ def _workflow_stats(state: WebState, trace_file: str) -> dict[str, Any]:
     }
 
 
-def _trace_visualization(trace_file: str) -> str:
+def _trace_visualization(trace_file: str, root: str | Path | None = None) -> str:
     path = Path(trace_file)
+    if not path.is_absolute():
+        path = (Path(root) / path) if root is not None else path
+    path = path.resolve()
+    if root is not None and not path.is_relative_to(Path(root).resolve()):
+        return "<div class='empty'>Trace file is outside the workspace.</div>"
     if not path.exists():
         return "<div class='empty'>Trace file not found. Import/connect this workflow again to regenerate the workflow diagram.</div>"
     try:
@@ -432,7 +437,7 @@ def _workflows_view(state: WebState) -> str:
     selected_trace = str(state.history[0].get("trace_file", "")) if state.history else ""
     return f"""<div class="page-head"><div><h1 class="page-title">Workflows</h1><p class="page-sub">All connected workflows. Select one to view its live execution map and statistics.</p></div><a class="button" href="/integrations">Connect workflow →</a></div>
 <div class="panel"><div class="panel-head"><h2>Connected workflows</h2><span class="pill">{len(state.history)} total</span></div>{body}</div>
-<div class="panel"><div class="panel-head"><h2>Data flow diagram</h2><span class="pill">Trace-derived</span></div>{_trace_visualization(selected_trace) if selected_trace else "<div class='empty'>Connect a workflow to generate its data-flow diagram.</div>"}</div>"""
+<div class="panel"><div class="panel-head"><h2>Data flow diagram</h2><span class="pill">Trace-derived</span></div>{_trace_visualization(selected_trace, state.root) if selected_trace else "<div class='empty'>Connect a workflow to generate its data-flow diagram.</div>"}</div>"""
 
 
 def _workflow_stats_panel(stats: dict[str, Any]) -> str:
@@ -608,7 +613,7 @@ def _credentials(state: WebState, message: str = "") -> str:
   {_csrf_field(state)}
   <div class="field full"><button type="submit">Save provider and credential</button></div>
 </div></form></div>
-<div class="panel"><div class="panel-head"><h2>Saved credentials</h2><span class="pill">Local only</span></div><div class="table-wrap" tabindex="0" role="region" aria-label="Data table"><table><tr><th scope='col'>Name</th><th scope='col'>Status</th></tr>{rows}</table></div><p class="small muted">Credentials are stored locally in <code>.agent-hunt/secrets.json</code> with owner-only permissions where supported.</p></div>"""
+<div class="panel"><div class="panel-head"><h2>Saved credentials</h2><span class="pill">Local only</span></div><div class="table-wrap" tabindex="0" role="region" aria-label="Data table"><table><tr><th scope='col'>Name</th><th scope='col'>Status</th></tr>{rows}</table></div><p class="small muted">Credentials are stored locally in SQLite at <code>.agent-hunt/agent_hunt.db</code> with owner-only permissions where supported.</p></div>"""
 
 
 def _monitor_view(state: WebState) -> str:
@@ -697,8 +702,12 @@ def make_handler(state: WebState) -> type[BaseHTTPRequestHandler]:
                 raise ValueError("ingest base_url host is not allowed")
 
         def _same_origin(self) -> bool:
-            origin = self.headers.get("Origin")
-            return origin == f"http://{self.headers.get('Host', '')}"
+            host = self.headers.get("Host", "")
+            port = self.server.server_address[1]
+            allowed = {f"127.0.0.1:{port}", f"localhost:{port}", f"[::1]:{port}"}
+            if host not in allowed:
+                return False
+            return self.headers.get("Origin") == f"http://{host}"
 
         def _form(self) -> dict[str, str]:
             try:
@@ -740,13 +749,16 @@ def make_handler(state: WebState) -> type[BaseHTTPRequestHandler]:
                 body = (
                     f"""<div class="page-head"><div><h1 class="page-title">Workflow: {html.escape(str(trace_file))}</h1><p class="page-sub">Per-workflow stats, replacements, and monitor state.</p></div><a class="button" href="/">Back to Overview →</a></div>"""
                     + _workflow_stats_panel(stats)
+                    + f"<div class='panel'><div class='panel-head'><h2>Trace data flow</h2><span class='pill'>Trace-derived</span></div>{_trace_visualization(trace_file, state.root)}</div>"
                     + _history_panel(state)
                     + _replacement_table(state)
                 )
                 self._html(_page(body, title="Workflow", active="/workflow", state=state))
                 return
             elif path.startswith("/api/"):
-                return self._html(_api(state, path), content_type="application/json")
+                payload = _api(state, path)
+                status = HTTPStatus.NOT_FOUND if '"not found"' in payload else HTTPStatus.OK
+                return self._html(payload, status, content_type="application/json")
             else:
                 return self._redirect("/")
             self._html(_page(body, title=title, active=path, state=state))
@@ -757,7 +769,10 @@ def make_handler(state: WebState) -> type[BaseHTTPRequestHandler]:
                 return self._html(json.dumps({"error": "invalid origin"}), HTTPStatus.FORBIDDEN, "application/json")
             form = self._form()
             if not self._valid_csrf(form):
-                return self._html(_page("<div class='alert error'>Invalid session token. Refresh and retry.</div>", title="Error"))
+                return self._html(
+                    _page("<div class='alert error'>Invalid session token. Refresh and retry.</div>", title="Error"),
+                    HTTPStatus.FORBIDDEN,
+                )
             state.reload()
             if path in EXPENSIVE_OPS and not state.allow_expensive_op(self.client_address[0]):
                 return self._html(_page("<div class='alert error'>Too many operations. Please wait a minute.</div>", title="Rate limited"))

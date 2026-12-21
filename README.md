@@ -48,6 +48,7 @@ agent-hunt analyze examples/traces/refund_agent.jsonl --out out/profile.json
 agent-hunt recommend examples/traces/refund_agent.jsonl --out out/findings.json
 agent-hunt generate out/findings.json --out out/replacements
 agent-hunt validate examples/traces/refund_agent.jsonl out/replacements --out out/validation.json
+agent-hunt report out/validation.json --out out/report.md
 agent-hunt monitor examples/traces/refund_agent.jsonl out/replacements --out out/monitor.json
 agent-hunt dashboard --profile out/profile.json --findings out/findings.json \
   --validation out/validation.json --monitor out/monitor.json --out out/dashboard.html
@@ -74,7 +75,7 @@ The UI opens directly and shows:
 - ROI, success rate, savings, latency, P95, exceptions, regressions,
 - one-line integration snippets for any framework, LangChain, and LangGraph,
 - in-UI Langfuse/LangSmith/LangGraph trace import,
-- local provider credential entry stored in `.agent-hunt/secrets.json` with owner-only permissions where supported,
+- local provider credential entry stored in SQLite at `.agent-hunt/agent_hunt.db` (owner-only permissions where supported),
 - monitoring health.
 
 A static HTML report is also available:
@@ -186,7 +187,7 @@ Choose one:
 # 1. User approval: code is generated and validated, but stays inactive until approved
 agent-hunt generate out/findings.json --out out/replacements --adoption user-approval
 agent-hunt validate examples/traces/refund_agent.jsonl out/replacements --out out/validation.json
-agent-hunt approve out/replacements/<detector>/<span> --out out/replacements/<detector>/<span>/package.json
+agent-hunt approve out/replacements/<detector>-<template>/<span> --out out/replacements/<detector>-<template>/<span>/package.json
 agent-hunt validate examples/traces/refund_agent.jsonl out/replacements --out out/validation.json
 agent-hunt activate out/replacements/<detector>-<template>/<span> out/validation.json --out out/activation.json
 

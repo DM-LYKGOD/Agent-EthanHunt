@@ -341,6 +341,7 @@ def _monitor_state(args: argparse.Namespace) -> Any:
             llm_config=config,
             use_llm_fallback=args.llm_fallback,
             use_llm_repair=args.llm_repair,
+            learning_root=Path(args.out).resolve().parent,
         )
         results.append({"package": str(package_path.parent), **state})
     return results[0] if len(results) == 1 else {"results": results}

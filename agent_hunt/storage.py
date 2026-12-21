@@ -34,6 +34,11 @@ def connect(root: str | Path | None = None) -> sqlite3.Connection:
     conn = sqlite3.connect(str(path))
     conn.execute("PRAGMA journal_mode=WAL")
     conn.execute("PRAGMA synchronous=NORMAL")
+    try:
+        os.chmod(path.parent, 0o700)
+        os.chmod(path, 0o600)
+    except OSError:
+        pass
     return conn
 
 
@@ -67,7 +72,7 @@ def init_db(root: str | Path | None = None) -> None:
             CREATE INDEX IF NOT EXISTS idx_spans_operation_type ON spans(operation_type);
 
             CREATE TABLE IF NOT EXISTS findings (
-                span_id TEXT PRIMARY KEY,
+                span_id TEXT NOT NULL,
                 trace_id TEXT NOT NULL,
                 detector TEXT NOT NULL,
                 name TEXT NOT NULL,
@@ -76,7 +81,8 @@ def init_db(root: str | Path | None = None) -> None:
                 evidence TEXT,
                 learned_mapping TEXT,
                 learned_outputs TEXT,
-                created_at TEXT NOT NULL DEFAULT (datetime('now'))
+                created_at TEXT NOT NULL DEFAULT (datetime('now')),
+                PRIMARY KEY (span_id, detector)
             );
             CREATE INDEX IF NOT EXISTS idx_findings_trace_id ON findings(trace_id);
             CREATE INDEX IF NOT EXISTS idx_findings_detector ON findings(detector);
@@ -125,6 +131,13 @@ def init_db(root: str | Path | None = None) -> None:
                 spans INTEGER NOT NULL,
                 timestamp TEXT NOT NULL,
                 status TEXT NOT NULL DEFAULT 'imported'
+            );
+
+            CREATE TABLE IF NOT EXISTS secrets (
+                name TEXT PRIMARY KEY,
+                value TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
             );
             """
         )
@@ -328,6 +341,14 @@ def load_validations(root: str | Path | None) -> list[dict[str, Any]]:
 
 
 def store_monitor(root: str | Path | None, monitor_state: dict[str, Any]) -> None:
+    metrics = monitor_state.get("metrics")
+    if not isinstance(metrics, dict):
+        metrics = {}
+
+    def value(key: str, default: Any = 0) -> Any:
+        raw = monitor_state.get(key)
+        return metrics.get(key, default) if raw is None else raw
+
     conn = connect(root)
     try:
         conn.execute(
@@ -343,26 +364,18 @@ def store_monitor(root: str | Path | None, monitor_state: dict[str, Any]) -> Non
             (
                 monitor_state.get("finding_id"),
                 monitor_state.get("state"),
-                float(monitor_state.get("health", 0) or 0),
-                float(monitor_state.get("threshold", 0.95)),
+                float(value("health", 0) or 0),
+                float(value("threshold", 0.95)),
                 monitor_state.get("language"),
-                int(monitor_state.get("observed_cases", 0) or 0),
-                int(monitor_state.get("llm_calls_avoided", 0) or 0),
-                float(monitor_state.get("original_latency_ms_total", 0) or 0),
-                float(
-                    monitor_state.get("replacement_latency_ms_total", 0) or 0
-                ),
-                float(
-                    monitor_state.get("latency_reduction_pct", 0) or 0
-                ),
-                float(
-                    monitor_state.get("original_cost_usd_total", 0) or 0
-                ),
-                float(monitor_state.get("cost_savings_usd", 0) or 0),
-                float(
-                    monitor_state.get("cost_reduction_pct", 0) or 0
-                ),
-                int(monitor_state.get("tokens_saved", 0) or 0),
+                int(value("observed_cases", 0) or 0),
+                int(value("llm_calls_avoided", 0) or 0),
+                float(value("original_latency_ms_total", 0) or 0),
+                float(value("replacement_latency_ms_total", 0) or 0),
+                float(value("latency_reduction_pct", 0) or 0),
+                float(value("original_cost_usd_total", 0) or 0),
+                float(value("cost_savings_usd", 0) or 0),
+                float(value("cost_reduction_pct", 0) or 0),
+                int(value("tokens_saved", 0) or 0),
             ),
         )
         conn.commit()

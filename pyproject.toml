@@ -29,6 +29,3 @@ agent-hunt = "agent_hunt.cli:main"
 
 [tool.setuptools.packages.find]
 include = ["agent_hunt*"]
-
-[tool.setuptools.package-data]
-agent_hunt = ["templates/*.py"]

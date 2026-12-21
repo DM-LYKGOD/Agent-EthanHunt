@@ -14,7 +14,11 @@ from typing import Any
 from .traces import Span
 
 RUNNER = '''
-import json, sys, time
+import json, sys, time, socket
+def _network_disabled(*args, **kwargs):
+    raise PermissionError("network access disabled during replay")
+socket.socket = _network_disabled
+socket.create_connection = _network_disabled
 sys.path.insert(0, sys.argv[1])
 import replacement
 cases = json.load(open(sys.argv[2], encoding="utf-8"))
@@ -58,6 +62,8 @@ def replay(
     language: str = "python",
 ) -> list[dict[str, Any]]:
     """Run replacement code in a subprocess with a hard timeout and minimal environment."""
+    if language not in {"python", "node"}:
+        raise ValueError("language must be 'python' or 'node'")
     with tempfile.TemporaryDirectory() as tmp:
         cases_path = Path(tmp) / "cases.json"
         cases_path.write_text(json.dumps(cases, default=str), encoding="utf-8")
@@ -81,6 +87,7 @@ def replay(
                 errors="replace",
                 timeout=timeout,
                 env=env,
+                cwd=tmp,
                 check=False,
             )
         else:
@@ -94,6 +101,7 @@ def replay(
                 errors="replace",
                 timeout=timeout,
                 env=env,
+                cwd=tmp,
                 check=False,
             )
     if completed.returncode != 0:

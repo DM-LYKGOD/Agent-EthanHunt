@@ -54,10 +54,16 @@ def run_once(
     validations: list[dict[str, Any]] = []
     monitors: list[dict[str, Any]] = []
     seen: set[tuple[str, str]] = set()
+    blocked_spans: set[tuple[str, str]] = set()
+    if use_llm_decision:
+        for finding in findings:
+            verdict = decisions.get((finding.detector, finding.trace_id, finding.span_id), {})
+            if verdict.get("decision") == "keep_llm":
+                blocked_spans.add((finding.trace_id, finding.span_id))
     for finding in sorted(findings, key=lambda f: codegen.DETECTOR_PRIORITY.get(f.detector, 99)):
         if use_llm_decision:
             verdict = decisions.get((finding.detector, finding.trace_id, finding.span_id), {})
-            if verdict.get("decision") != "code_ready":
+            if verdict.get("decision") != "code_ready" or (finding.trace_id, finding.span_id) in blocked_spans:
                 continue
         template = codegen.template_for(finding)
         if template is None:
@@ -79,6 +85,7 @@ def run_once(
             llm_config=llm.LLMConfig.load(llm_config_path) if llm_config_path else None,
             use_llm_fallback=use_llm_fallback,
             use_llm_repair=use_llm_repair,
+            learning_root=out,
         )
         traces.write_json(target / "monitor.json", state)
         monitors.append(state)

@@ -7,6 +7,7 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
 
+from . import learning
 from .llm import LLMConfig, ask
 from .traces import Span, write_json
 
@@ -30,6 +31,7 @@ def monitor(
     llm_config: LLMConfig | None = None,
     use_llm_fallback: bool = False,
     use_llm_repair: bool = False,
+    learning_root: str | Path | None = None,
 ) -> dict[str, Any]:
     """Compare deterministic output with reference output and emit health state."""
     from .replay import replay
@@ -64,6 +66,21 @@ def monitor(
                     event.repair_suggestion = _repair_suggestion(llm_config, event)
                 except Exception as exc:
                     event.repair_suggestion = f"LLM repair unavailable: {exc}"
+            if learning_root is not None:
+                rule = learning.learn_rule(case.get("input"), reference)
+                if rule and not event.repair_suggestion:
+                    event.repair_suggestion = f"Suggested rule: {rule}"
+        if learning_root is not None:
+            learning.store_case(
+                learning_root,
+                case.get("span_id", ""),
+                case.get("trace_id", ""),
+                case.get("operation_type", ""),
+                case.get("input"),
+                reference,
+                deterministic,
+                match,
+            )
         events.append(event)
 
     matches = sum(event.match for event in events)
@@ -123,6 +140,9 @@ def cases_from_spans(spans: list[Span], evidence: list[str]) -> list[dict[str, A
     wanted = set(evidence)
     return [
         {
+            "span_id": span.span_id,
+            "trace_id": span.trace_id,
+            "operation_type": span.operation_type,
             "input": span.input,
             "expected": span.output,
             "reference_output": span.output,

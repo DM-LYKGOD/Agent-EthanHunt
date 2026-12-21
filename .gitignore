@@ -13,3 +13,4 @@ agent-hunt-traces.jsonl
 .DS_Store
 .claude/
 .memsearch/
+temp/

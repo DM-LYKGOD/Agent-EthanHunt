@@ -25,10 +25,8 @@ def approve_package(package_dir: str | Path, *, out: str | Path | None = None) -
 def matching_validation(package: dict[str, Any], validation: dict[str, Any] | None) -> dict[str, Any] | None:
     if not validation:
         return None
-    if "gates" in validation:
-        return validation
-    results = validation.get("results", [])
     finding = package.get("finding", {})
+    results = [validation] if "gates" in validation else validation.get("results", [])
     for item in results:
         if (
             item.get("finding_id") == finding.get("span_id")

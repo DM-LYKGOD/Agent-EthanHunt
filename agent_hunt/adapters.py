@@ -24,10 +24,13 @@ def normalize_otel(raw: dict[str, Any]) -> list[Span]:
 
 
 def _otel_span(item: dict[str, Any]) -> dict[str, Any]:
-    attrs = {
-        entry.get("key"): next(iter(entry.get("value", {}).values()))
-        for entry in item.get("attributes", [])
-    }
+    attrs: dict[str, Any] = {}
+    for entry in item.get("attributes", []):
+        if not isinstance(entry, dict):
+            continue
+        value = entry.get("value")
+        if isinstance(value, dict) and value:
+            attrs[entry.get("key")] = next(iter(value.values()))
     start = int(item.get("startTimeUnixNano", 0)) / 1_000_000_000
     end = int(item.get("endTimeUnixNano", 0)) / 1_000_000_000
     model = attrs.get("gen_ai.response.model") or attrs.get("gen_ai.request.model")
@@ -65,8 +68,9 @@ def normalize_langgraph(raw: dict[str, Any]) -> Span | None:
         data = {}
     node = raw.get("node") or data.get("node") or {}
     node_name = node.get("name") if isinstance(node, dict) else str(node)
+    node_id = node.get("id") if isinstance(node, dict) else None
     return normalize({
-        "span_id": raw.get("id") or node.get("id") or raw.get("run_id"),
+        "span_id": raw.get("id") or node_id or raw.get("run_id"),
         "trace_id": raw.get("thread_id") or raw.get("trace_id"),
         "parent_id": raw.get("parent_id"),
         "name": node_name or raw.get("event"),
@@ -84,8 +88,12 @@ def normalize_langgraph(raw: dict[str, Any]) -> Span | None:
 
 
 def _infer_node_operation(raw: dict[str, Any]) -> str:
-    name = str(raw.get("node", {}).get("name") if isinstance(raw.get("node"), dict) else raw.get("node", ""))
-    lowered = name.lower()
+    data = raw.get("data") or {}
+    if not isinstance(data, dict):
+        data = {}
+    node = raw.get("node") or data.get("node") or {}
+    name = node.get("name") if isinstance(node, dict) else str(node)
+    lowered = str(name or "").lower()
     if "llm" in lowered or "model" in lowered or "chat" in lowered:
         return "llm"
     if "tool" in lowered:

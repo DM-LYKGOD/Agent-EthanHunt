@@ -9,7 +9,7 @@ from .traces import Span
 
 A_PATTERNS = (
     r"extract", r"validat", r"format", r"lookup", r"fetch", r"parse",
-    r"calculat", r"schema", r"identifier", r"\bid\b",
+    r"calculat", r"schema", r"identifier", r"\bid\b", r"_id\b",
 )
 B_PATTERNS = (r"eligib", r"approv", r"rout", r"segment", r"policy", r"decid")
 C_PATTERNS = (r"understand", r"summari", r"generat", r"explain", r"reason", r"respond")
