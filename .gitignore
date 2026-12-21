@@ -1,0 +1,15 @@
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+build/
+dist/
+*.egg-info/
+out/
+out-*/
+.agent-hunt/
+agent-hunt-evidence/
+agent-hunt-traces.jsonl
+.DS_Store
+.claude/
+.memsearch/
